@@ -1,0 +1,89 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>API Explorer - guide entretien</title><style>
+@page{size:A4;margin:14mm}
+body{font:10.5pt/1.45 -apple-system,Helvetica,Arial,sans-serif;color:#1e293b;margin:0}
+h1{font-size:20pt;margin:0 0 2mm}h2{font-size:13pt;color:#1d4ed8;border-bottom:1.5px solid #bfdbfe;margin:6mm 0 2.5mm;padding-bottom:1mm;break-after:avoid}
+h3{font-size:11pt;margin:3mm 0 1mm;break-after:avoid}p,ul,ol{margin:1.5mm 0}ul,ol{padding-left:5mm}
+code{font:9pt Menlo,monospace;background:#f1f5f9;padding:0 2px;border-radius:2px}
+pre{font:9pt/1.4 Menlo,monospace;background:#f1f5f9;padding:3mm;border-radius:4px;break-inside:avoid}
+table{border-collapse:collapse;width:100%;margin:2mm 0}td,th{border:1px solid #cbd5e1;padding:1.5mm 2mm;text-align:left;vertical-align:top}th{background:#eff6ff}
+tr,li,.box,.qa{break-inside:avoid}.box{background:#eff6ff;border-left:3px solid #2563eb;padding:2.5mm 3mm;margin:3mm 0}
+.qa{margin:2.5mm 0}.qa b{display:block}
+</style></head><body>
+<h1>API Explorer : guide d'entretien</h1>
+<p>Une petite application web qui importe des Pokémon depuis une API publique (PokéAPI), les enregistre dans une base PostgreSQL, puis les affiche avec recherche et page de détail.</p>
+<div class="box"><b>À dire en 20 secondes</b><br>« C'est une application full-stack. Le frontend est en Angular 21, le backend en NestJS 11, la base en PostgreSQL lancée avec Docker. Le backend récupère les données de PokéAPI, les stocke, et expose une API REST que le frontend consomme. »</div>
+
+<h2>1. L'architecture</h2>
+<pre>Navigateur                 Serveur                   Stockage
+Angular (:4200)  --HTTP--> NestJS (:3000)  --SQL-->  PostgreSQL (:5432, Docker)
+                              |
+                              +--HTTPS--> PokéAPI (seulement lors de la synchro)</pre>
+<p><b>Pourquoi un backend au lieu d'appeler PokéAPI depuis Angular ?</b> Les données sont gardées chez nous : on contrôle la recherche, et on ne dépend pas de PokéAPI à chaque affichage.</p>
+
+<h2>2. Le backend (NestJS)</h2>
+<table><tr><th style="width:36%">Fichier</th><th>Rôle</th></tr>
+<tr><td><code>main.ts</code></td><td>Démarre le serveur, port 3000. Active CORS pour autoriser le frontend (port 4200).</td></tr>
+<tr><td><code>app.module.ts</code></td><td>Lit la configuration (<code>.env</code>) et connecte la base avec TypeORM.</td></tr>
+<tr><td><code>pokemon.module.ts</code></td><td>Regroupe tout ce qui concerne les Pokémon.</td></tr>
+<tr><td><code>pokemon.controller.ts</code></td><td>Reçoit les requêtes HTTP.</td></tr>
+<tr><td><code>pokemon.service.ts</code></td><td>Contient la logique : lire la base, synchroniser.</td></tr>
+<tr><td><code>pokemon.entity.ts</code></td><td>Décrit la table : id, name, height, weight, types, imageUrl.</td></tr></table>
+<h3>Les 3 routes</h3>
+<table><tr><th style="width:36%">Route</th><th>Effet</th></tr>
+<tr><td><code>GET /pokemons?search=char</code></td><td>Liste triée par id ; recherche sur le nom sans tenir compte de la casse (<code>ILike</code>).</td></tr>
+<tr><td><code>GET /pokemons/:id</code></td><td>Un Pokémon. <code>ParseIntPipe</code> refuse un id non numérique (400) ; absent = 404.</td></tr>
+<tr><td><code>POST /sync?limit=50</code></td><td>Importe depuis PokéAPI (50 par défaut, plafond 151).</td></tr></table>
+<h3>La synchronisation, étape par étape</h3>
+<ol><li>Demander à PokéAPI la liste des <i>n</i> premiers Pokémon.</li>
+<li>Charger le détail de chacun en parallèle (<code>Promise.all</code>).</li>
+<li>Transformer la réponse au format de notre table.</li>
+<li><code>repo.save()</code> : insère si l'id est nouveau, met à jour sinon. Relancer la synchro ne crée pas de doublon.</li></ol>
+
+<h2>3. Le frontend (Angular)</h2>
+<table><tr><th style="width:36%">Fichier</th><th>Rôle</th></tr>
+<tr><td><code>app.ts</code></td><td>Composant racine : bandeau et <code>router-outlet</code> (zone où s'affiche la page).</td></tr>
+<tr><td><code>app.routes.ts</code></td><td><code>/pokemons</code> et <code>/pokemons/:id</code>, chargées à la demande (lazy loading). <code>/</code> redirige vers la liste.</td></tr>
+<tr><td><code>app.config.ts</code></td><td>Active le routeur et <code>HttpClient</code>.</td></tr>
+<tr><td><code>pokemon.service.ts</code></td><td>Seul endroit qui appelle l'API : <code>list</code>, <code>get</code>, <code>sync</code>.</td></tr>
+<tr><td><code>pokemon-list.ts</code></td><td>Grille, champ de recherche, bouton « Synchroniser », messages d'erreur.</td></tr>
+<tr><td><code>pokemon-detail.ts</code></td><td>Fiche d'un Pokémon : image, types, taille, poids.</td></tr>
+<tr><td><code>pokemon.ts</code></td><td>Interface TypeScript d'un Pokémon.</td></tr></table>
+<p><b>Détail à connaître :</b> PokéAPI donne la taille en décimètres et le poids en hectogrammes ; on divise par 10 pour afficher des m et des kg.</p>
+
+<h2>4. Les notions à savoir expliquer</h2>
+<table><tr><th style="width:28%">Notion</th><th>En une phrase</th></tr>
+<tr><td>Module (Nest)</td><td>Boîte qui regroupe contrôleur, service et entité d'un même sujet.</td></tr>
+<tr><td>Contrôleur / service</td><td>Le contrôleur gère le HTTP, le service gère la logique.</td></tr>
+<tr><td>Injection de dépendances</td><td>Le framework crée les objets et les fournit à qui les demande (Nest et Angular).</td></tr>
+<tr><td>ORM (TypeORM)</td><td>Manipuler la base avec des objets TypeScript au lieu d'écrire le SQL.</td></tr>
+<tr><td>CORS</td><td>Le navigateur bloque la lecture d'une réponse venant d'une autre origine, sauf si le serveur l'autorise.</td></tr>
+<tr><td>Composant standalone</td><td>Composant Angular qui déclare ses imports lui-même, sans NgModule.</td></tr>
+<tr><td>Signal</td><td>Valeur réactive : quand elle change, l'affichage se met à jour.</td></tr>
+<tr><td>Observable (RxJS)</td><td>Flux de données ; la requête HTTP part au <code>subscribe</code>.</td></tr>
+<tr><td><code>@if</code>, <code>@for</code></td><td>Conditions et boucles dans le template ; <code>track</code> identifie chaque élément.</td></tr>
+<tr><td>Docker Compose</td><td>Lance PostgreSQL avec une commande ; le volume conserve les données.</td></tr></table>
+
+<h2>5. Limites et améliorations (question très probable)</h2>
+<table><tr><th style="width:50%">Limite actuelle</th><th>Amélioration</th></tr>
+<tr><td><code>synchronize: true</code> modifie les tables automatiquement, risque de perte de données.</td><td>Migrations TypeORM en production.</td></tr>
+<tr><td><code>limit</code> mal validé : un nombre négatif passe.</td><td>DTO et <code>ValidationPipe</code>.</td></tr>
+<tr><td><code>POST /sync</code> ouvert à tous.</td><td>Authentification et limite de débit.</td></tr>
+<tr><td>Jusqu'à 151 appels simultanés à PokéAPI ; un seul échec annule la synchro.</td><td>Appels par lots, nouvelles tentatives.</td></tr>
+<tr><td>Une requête à chaque touche ; une réponse ancienne peut écraser la nouvelle.</td><td><code>debounceTime</code> et <code>switchMap</code>.</td></tr>
+<tr><td>Adresse de l'API écrite en dur dans le frontend.</td><td>Fichiers d'environnement Angular.</td></tr>
+<tr><td>Aucun fichier de test.</td><td>Jest côté backend, Vitest côté frontend.</td></tr></table>
+
+<h2>6. Questions / réponses</h2>
+<div class="qa"><b>Que se passe-t-il quand je tape « char » ?</b>Le composant appelle le service Angular, qui fait <code>GET /pokemons?search=char</code>. Le contrôleur transmet au service Nest, TypeORM interroge PostgreSQL, le JSON revient, le signal change, la grille se met à jour.</div>
+<div class="qa"><b>Pourquoi NestJS plutôt qu'Express seul ?</b>Nest impose une structure (modules, contrôleurs, services) et l'injection de dépendances. Il utilise Express en dessous.</div>
+<div class="qa"><b>Pourquoi PostgreSQL ?</b>Base relationnelle fiable et très répandue, avec des données ici bien structurées.</div>
+<div class="qa"><b>Comment les secrets sont-ils gérés ?</b>Dans <code>backend/.env</code>, ignoré par Git ; <code>.env.example</code> sert de modèle. Le mot de passe de <code>docker-compose.yml</code> est une valeur de développement uniquement.</div>
+
+<h2>7. Questions sur le backend</h2><div class="qa"><b>À quoi sert le décorateur @Injectable() ?</b>Il signale que la classe peut être gérée par l'injection de dépendances de Nest. Elle doit aussi être déclarée dans les providers d'un module.</div><div class="qa"><b>Différence entre module, contrôleur et provider ?</b>Le module assemble, le contrôleur reçoit le HTTP, le provider (ici le service) porte la logique et peut être injecté.</div><div class="qa"><b>Qu'est-ce qu'un pipe ?</b>Une étape qui transforme ou valide une donnée avant la méthode. Ici <code>ParseIntPipe</code> convertit l'id et répond 400 si ce n'est pas un nombre.</div><div class="qa"><b>Pourquoi POST pour /sync et pas GET ?</b>Un GET ne doit que lire. La synchronisation modifie la base.</div><div class="qa"><b>Différence entre repo.create() et repo.save() ?</b><code>create()</code> prépare l'objet en mémoire. <code>save()</code> écrit dans la base.</div><div class="qa"><b>À quoi servent async et await ?</b>À attendre un résultat asynchrone (réseau, base) sans bloquer le serveur, avec un code qui se lit dans l'ordre.</div><div class="qa"><b>Et si PokéAPI est en panne ?</b>L'appel échoue, le backend répond 500 et le frontend affiche un message. La liste déjà en base reste disponible.</div><div class="qa"><b>La synchro est-elle idempotente ?</b>Oui en pratique : la relancer ne crée pas de doublon, car l'id de PokéAPI est la clé primaire. Les valeurs sont mises à jour.</div><h2>8. Questions sur le frontend</h2><div class="qa"><b>À quoi sert un service Angular ?</b>Sortir l'accès aux données des composants : le code est réutilisable et plus facile à tester.</div><div class="qa"><b>Différence entre signal et Observable ?</b>Un signal contient une valeur actuelle lue de façon synchrone. Un Observable est un flux qui émet des valeurs dans le temps.</div><div class="qa"><b>Faut-il se désabonner des requêtes HttpClient ?</b>Elles se terminent seules après la réponse. Mais si le composant disparaît ou si le paramètre change, une ancienne réponse peut encore arriver : on peut l'annuler avec switchMap ou takeUntilDestroyed.</div><div class="qa"><b>Comment le composant détail reçoit-il l'id ?</b><code>withComponentInputBinding()</code> relie le paramètre <code>:id</code> de la route à l'input <code>id</code>.</div><div class="qa"><b>Qu'est-ce que le lazy loading ?</b>Le code d'une page est chargé seulement à sa première visite, ce qui allège le démarrage.</div><div class="qa"><b>[src], (click), {{ }} : que signifient-ils ?</b>Liaison de propriété, écoute d'événement, affichage d'une valeur.</div><h2>9. Questions sur la base, le web et Docker</h2><div class="qa"><b>Qu'est-ce qu'une API REST ?</b>Une API où des URL désignent des ressources et où les verbes HTTP (GET, POST, PUT, DELETE) indiquent l'action.</div><div class="qa"><b>Codes 200, 201, 400, 404, 500 ?</b>Succès, créé, requête invalide, introuvable, erreur serveur. Par défaut Nest répond 201 à un POST.</div><div class="qa"><b>Qu'est-ce qu'une clé primaire ?</b>La colonne qui identifie chaque ligne de façon unique.</div><div class="qa"><b>ILike avec %char% : quel est le coût ?</b>Le joker au début empêche un index classique : la table est parcourue. Sans importance pour 151 lignes ; sur un gros volume, index trigramme (pg_trgm).</div><div class="qa"><b>Et l'injection SQL ?</b>La valeur recherchée est passée comme paramètre par TypeORM, pas collée dans le texte SQL.</div><div class="qa"><b>Image ou conteneur ?</b>L'image est le modèle, le conteneur est l'instance qui tourne.</div><div class="qa"><b>Pourquoi un volume ?</b>Sans lui, les données disparaîtraient avec le conteneur.</div><h2>10. Exercices : on peut te demander de coder</h2><div class="qa"><b>Ajouter un filtre par type.</b>Nouveau paramètre <code>?type=fire</code> dans le contrôleur, condition dans <code>findAll</code>, liste déroulante dans Angular. Attention : <code>types</code> est un texte séparé par des virgules.</div><div class="qa"><b>Ajouter la pagination.</b>Paramètres <code>page</code> et <code>size</code>, puis <code>findAndCount</code> avec <code>skip</code> et <code>take</code>.</div><div class="qa"><b>Corriger la validation de limit.</b><code>ParseIntPipe</code> avec valeur par défaut, puis borner entre 1 et 151, ou un DTO avec <code>ValidationPipe</code>.</div><div class="qa"><b>Écrire un premier test.</b>Tester le contrôleur en remplaçant le service par un faux : un id absent doit provoquer NotFoundException.</div><div class="qa"><b>Améliorer la recherche.</b><code>debounceTime</code>, <code>distinctUntilChanged</code> et <code>switchMap</code>.</div><h2>11. Lancer la démo</h2><p>Première fois, depuis la racine :</p>
+<pre>cp backend/.env.example backend/.env
+(cd backend &amp;&amp; npm ci)
+(cd frontend &amp;&amp; npm ci)</pre><p>Ensuite, chaque serveur dans son propre terminal :</p>
+<pre>docker compose up -d
+cd backend &amp;&amp; npm run start:dev
+cd frontend &amp;&amp; npm start</pre><p>Ouvrir <code>http://localhost:4200</code>, puis cliquer sur « Synchroniser ».</p>
+<div class="box"><b>Conseil :</b> réponds d'abord sans regarder, puis vérifie dans le code. Présente ce projet honnêtement : explique ce que tu as compris et ce que tu as modifié toi-même. Fais au moins un des exercices.</div></body></html>

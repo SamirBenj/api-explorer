@@ -1,0 +1,20 @@
+# Base PostgreSQL locale pour le développement : docker compose up -d
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: api-explorer-db
+    restart: unless-stopped
+    environment:
+      # Identifiants de développement uniquement : ne jamais les réutiliser en production.
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: api_explorer
+    # Port machine : port conteneur.
+    ports:
+      - "5432:5432"
+    volumes:
+      # Volume : les données survivent à l'arrêt du conteneur.
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
